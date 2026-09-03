@@ -960,13 +960,9 @@ public class SceneBusiness {
         if (sceneData.getCode() == null || sceneData.getCode().trim().isEmpty()) {
             throw new RuntimeException("场景编码不能为空");
         }
-        if (sceneMapper.selectBySceneCode(sceneData.getCode().trim()) != null) {
-            throw new RuntimeException("场景编码已存在");
-        }
-
         Long domainId = resolveImportedDomain(sceneTemInfo.getDomainInfo(), sceneData.getDomainId());
         sceneData.setDomainId(domainId);
-        Scene scene = createScene(sceneData);
+        Scene scene = upsertImportedScene(sceneData);
 
         if (sceneTemInfo.getAreaTree() != null) {
             for (NewArea rootArea : sceneTemInfo.getAreaTree()) {
@@ -974,6 +970,46 @@ public class SceneBusiness {
             }
         }
         return scene;
+    }
+
+    private Scene upsertImportedScene(NewScene sceneData) {
+        Scene existingScene = sceneMapper.selectBySceneIdValue(sceneData.getSceneId());
+        if (existingScene == null) {
+            return createScene(sceneData);
+        }
+
+        String code = sceneData.getCode() == null ? "" : sceneData.getCode().trim();
+        String name = sceneData.getName() == null ? "" : sceneData.getName().trim();
+        if (code.isEmpty()) {
+            throw new IllegalArgumentException("场景编码不能为空");
+        }
+        if (name.isEmpty()) {
+            throw new IllegalArgumentException("场景名称不能为空");
+        }
+
+        Scene sceneWithSameCode = sceneMapper.selectBySceneCode(code);
+        if (sceneWithSameCode != null && !Objects.equals(sceneWithSameCode.getSceneId(), existingScene.getSceneId())) {
+            throw new IllegalArgumentException("场景编码已存在");
+        }
+
+        existingScene.setSceneCode(code);
+        existingScene.setSceneName(name);
+        existingScene.setSceneDescription(sceneData.getDescription());
+        existingScene.setStatus(normalizeStatus(sceneData.getStatus()));
+        existingScene.setDomainId(sceneData.getDomainId());
+        existingScene.setUrl(sceneData.getUrl());
+        if (sceneData.getLocation() != null) {
+            existingScene.setLongitude(sceneData.getLocation().getLng());
+            existingScene.setLatitude(sceneData.getLocation().getLat());
+        } else {
+            existingScene.setLongitude(null);
+            existingScene.setLatitude(null);
+        }
+        existingScene.setImageUrl(sceneData.getImageUrl());
+        existingScene.setPolygon(sceneData.getPolygon());
+        existingScene.setUpdateTime(new Date());
+        sceneMapper.updateBySceneIdValue(existingScene.getSceneId(), existingScene);
+        return existingScene;
     }
 
     private Long resolveImportedDomain(DomainTemInfo domainInfo, Long fallbackDomainId) {
@@ -1143,9 +1179,6 @@ public class SceneBusiness {
         if (componentInfo.getCode() != null && !componentInfo.getCode().isBlank()) {
             existing = componentMapper.selectByCode(componentInfo.getCode());
         }
-        if (existing == null && componentInfo.getId() != null) {
-            existing = componentMapper.selectById(componentInfo.getId());
-        }
         if (existing == null) {
             existing = new Component();
             existing.setCreateTime(new Date());
@@ -1176,9 +1209,6 @@ public class SceneBusiness {
         if (deviceModelInfo.getModelId() != null && !deviceModelInfo.getModelId().isBlank()) {
             existing = deviceModelMapper.selectByModelId(deviceModelInfo.getModelId());
         }
-        if (existing == null && deviceModelInfo.getId() != null) {
-            existing = deviceModelMapper.selectById(deviceModelInfo.getId());
-        }
         if (existing == null) {
             existing = new DeviceModel();
             existing.setCreateTime(LocalDateTime.now());
@@ -1204,16 +1234,11 @@ public class SceneBusiness {
         if (areaInfo == null) {
             return;
         }
-        Area area = new Area();
-        // 导入时保留导出文件中的 area_id 值
-        if (areaInfo.getId() != null && areaInfo.getId() > 0) {
-            Area conflicting = areaMapper.selectByAreaIdValue(areaInfo.getId());
-            if (conflicting != null) {
-                // area_id 已被占用，生成新的逻辑ID
-                area.setId(IdWorker.getId());
-            } else {
-                area.setId(areaInfo.getId());
-            }
+        Long areaId = areaInfo.getId();
+        Area area = areaId != null && areaId > 0 ? areaMapper.selectByAreaIdValue(areaId) : null;
+        if (area == null) {
+            area = new Area();
+            area.setId(areaId != null && areaId > 0 ? areaId : IdWorker.getId());
         }
         area.setName(areaInfo.getName());
         area.setSceneId(sceneId);
@@ -1224,7 +1249,11 @@ public class SceneBusiness {
         if (area.getId() == null) {
             area.setId(IdWorker.getId());
         }
-        areaMapper.insert(area);
+        if (area.getPk() == null) {
+            areaMapper.insert(area);
+        } else {
+            areaMapper.updateByAreaIdValue(area.getId(), area);
+        }
 
         if (areaInfo.getChildren() != null) {
             for (NewArea child : areaInfo.getChildren()) {
