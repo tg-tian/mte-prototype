@@ -10,6 +10,7 @@ import java.util.List;
 @Component
 @JsonIgnoreProperties(ignoreUnknown = true)
 public class SceneTemInfo {
+    private String userId;
     private NewScene sceneData;
     private DomainTemInfo domainInfo;
     private List<NewArea> areaTree;

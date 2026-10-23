@@ -3,6 +3,7 @@ package demo.lowcode.platform.controller;
 import demo.lowcode.platform.dto.ComponentBindInfo;
 import demo.lowcode.platform.dto.ComponentDto;
 import demo.lowcode.platform.service.ComponentService;
+import demo.lowcode.platform.business.UserResourceBusiness;
 import io.swagger.annotations.ApiOperation;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
@@ -15,6 +16,8 @@ import java.util.List;
 public class ComponentController {
 
     private final ComponentService componentService;
+    @Autowired
+    private UserResourceBusiness userResources;
 
     @Autowired
     public ComponentController(ComponentService componentService) {
@@ -22,7 +25,8 @@ public class ComponentController {
     }
 
     @GetMapping("/components")
-    public ResponseEntity<?> getAllComponents(@RequestParam(required = false) Long domainId) {
+    public ResponseEntity<?> getAllComponents(@RequestParam(required = false) Long domainId,
+            @RequestParam(required = false) String userId) {
         try {
             List<ComponentDto> components;
             if (domainId!=null){
@@ -30,14 +34,15 @@ public class ComponentController {
             }else{
                 components = componentService.getAllComponents();
             }
-            return new ResponseEntity<>(components, HttpStatus.OK);
+            return new ResponseEntity<>(userResources.filter(components, userId, "COMPONENT", ComponentDto::getId), HttpStatus.OK);
         } catch (Exception e) {
             return new ResponseEntity<>("Failed to fetch components: " + e.getMessage(),HttpStatus.CONFLICT);
         }
     }
 
     @GetMapping("/components/{id}")
-    public ResponseEntity<?> getComponentById(@PathVariable Long id) {
+    public ResponseEntity<?> getComponentById(@PathVariable Long id, @RequestParam(required = false) String userId) {
+        if (!userResources.visible(userId, "COMPONENT", id)) return new ResponseEntity<>(HttpStatus.NOT_FOUND);
         try {
             ComponentDto component = componentService.getComponentById(id);
             if (component == null) {
@@ -50,9 +55,9 @@ public class ComponentController {
     }
 
     @PostMapping("/components")
-    public ResponseEntity<?> createComponent(@RequestBody ComponentDto componentDto) {
+    public ResponseEntity<?> createComponent(@RequestBody ComponentDto componentDto, @RequestParam(required = false) String userId) {
         try {
-            ComponentDto createdComponent = componentService.createComponent(componentDto);
+            ComponentDto createdComponent = userResources.create(userId, "COMPONENT", () -> componentService.createComponent(componentDto), ComponentDto::getId);
             return new ResponseEntity<>(createdComponent, HttpStatus.OK);
         } catch (Exception e) {
             return new ResponseEntity<>("Failed to create component: " + e.getMessage(),HttpStatus.CONFLICT);
@@ -75,7 +80,7 @@ public class ComponentController {
     @DeleteMapping("/components/{id}")
     public ResponseEntity<?> deleteComponent(@PathVariable Long id) {
         try {
-            boolean success = componentService.deleteComponent(id);
+            boolean success = userResources.delete("COMPONENT", id, () -> componentService.deleteComponent(id));
             if (!success) {
                 throw new RuntimeException("Component not found or could not be deleted");
             }

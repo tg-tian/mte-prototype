@@ -31,6 +31,8 @@ import java.util.*;
 
 @Service
 public class DomainBusiness {
+    @Autowired
+    private UserResourceBusiness userResources;
 
     private final DomainMapper domainMapper;
     private final TemplateMapper templateMapper;
@@ -342,6 +344,94 @@ public class DomainBusiness {
         }
     }
 
+    public Resource downloadDomain(Long id, String userId) {
+        if (userId == null) return downloadDomain(id);
+        Domain domain = getDomainByID(id);
+        if (domain == null || !userResources.visible(userId, "DOMAIN", id)) {
+            throw new RuntimeException("领域不存在");
+        }
+        DomainTemInfo info = filterExportInfo(buildDomainExportInfo(domain, null, domain.getStatus(), domain.getUrl()), userId);
+        try {
+            ObjectMapper mapper = new ObjectMapper();
+            mapper.findAndRegisterModules();
+            return new org.springframework.core.io.ByteArrayResource(mapper.writeValueAsBytes(info)) {
+                @Override
+                public String getFilename() { return domain.getDomainCode() + ".json"; }
+            };
+        } catch (IOException e) {
+            throw new RuntimeException("领域配置生成失败", e);
+        }
+    }
+
+    public List<DomainTemInfo> getDomainTemplates(String userId) {
+        List<DomainTemInfo> templates = getDomainTemplates();
+        if (userId == null) return templates;
+        java.util.Set<Long> ids = new java.util.HashSet<>(userResources.list(userId).stream()
+                .filter(relation -> "DOMAIN".equals(relation.getResourceType()))
+                .map(demo.lowcode.platform.entity.UserResourceRel::getResourceId).toList());
+        return templates.stream().filter(info -> {
+            if (info.getDomainData() == null) return false;
+            Domain domain = domainMapper.getDomainByCode(info.getDomainData().getCode());
+            return domain != null && ids.contains(domain.getDomainId());
+        }).map(info -> filterExportInfo(info, userId)).toList();
+    }
+
+    public DomainTemInfo filterExportInfo(DomainTemInfo info, String userId) {
+        if (userId == null || info == null) return info;
+        info.setUserId(userResources.normalizeUserId(userId));
+        if (info.getTemplates() != null) {
+            info.setTemplates(userResources.filter(info.getTemplates(), userId, "TEMPLATE", template -> {
+                Template existing = templateMapper.selectByTemplateId(template.getTemplate_id());
+                return existing == null ? null : existing.getId();
+            }));
+        }
+        if (info.getComponents() != null) {
+            info.setComponents(userResources.filter(info.getComponents(), userId, "COMPONENT", ComponentDto::getId));
+        }
+        if (info.getDeviceTypes() != null) {
+            info.setDeviceTypes(userResources.filter(info.getDeviceTypes(), userId, "DEVICE_MODEL", DeviceModel::getId));
+        }
+        return info;
+    }
+
+    @Transactional
+    public Domain createDomainFromTemplate(DomainTemInfo info, String userId) {
+        String effectiveUserId = userResources.normalizeUserId(userId != null ? userId : info.getUserId());
+        Domain domain = null;
+        if (effectiveUserId != null && info.getDomainData() != null) {
+            domain = domainMapper.getDomainByCode(info.getDomainData().getCode());
+        }
+        if (domain == null) domain = createDomainFromTemplate(info);
+        bindUserResources(effectiveUserId, domain, info);
+        return domain;
+    }
+
+    public void bindUserResources(String userId, Domain domain, DomainTemInfo info) {
+        if (userId == null) return;
+        userResources.bind(userId, "DOMAIN", domain.getDomainId());
+        if (info == null) return;
+        if (info.getTemplates() != null) {
+            for (NewTemplate value : info.getTemplates()) {
+                Template template = templateMapper.selectByTemplateId(value.getTemplate_id());
+                if (template != null) userResources.bind(userId, "TEMPLATE", template.getId());
+            }
+        }
+        if (info.getComponents() != null) {
+            for (ComponentDto value : info.getComponents()) {
+                Component component = value.getCode() == null ? componentMapper.selectById(value.getId())
+                        : componentMapper.selectByCode(value.getCode());
+                if (component != null) userResources.bind(userId, "COMPONENT", component.getComponentId());
+            }
+        }
+        if (info.getDeviceTypes() != null) {
+            for (DeviceModel value : info.getDeviceTypes()) {
+                DeviceModel model = value.getModelId() == null ? deviceModelMapper.selectById(value.getId())
+                        : deviceModelMapper.selectByModelId(value.getModelId());
+                if (model != null) userResources.bind(userId, "DEVICE_MODEL", model.getId());
+            }
+        }
+    }
+
     public List<DomainTemInfo> getDomainTemplates(){
         List<DomainTemInfo> domainTemInfoList = new ArrayList<>();
         ObjectMapper mapper = new ObjectMapper();
@@ -416,7 +506,7 @@ public class DomainBusiness {
         // step2: 存入和模板的绑定关系到数据库
         List<Long> templateIds = new ArrayList<>();
         ObjectMapper mapper = new ObjectMapper();
-        for(NewTemplate template : domainTemInfo.getTemplates()){
+        for(NewTemplate template : domainTemInfo.getTemplates() == null ? List.<NewTemplate>of() : domainTemInfo.getTemplates()){
             if(template.getTemplate_id() == null) continue;
             Template existTemplate = templateMapper.selectByTemplateId(template.getTemplate_id());
             if (existTemplate != null) {
@@ -435,7 +525,7 @@ public class DomainBusiness {
 
         // step3：存入和组件的绑定关系到数据库
         List<Long> componentIds = new ArrayList<>();
-        for(ComponentDto component : domainTemInfo.getComponents()){
+        for(ComponentDto component : domainTemInfo.getComponents() == null ? List.<ComponentDto>of() : domainTemInfo.getComponents()){
             // 收集所有组件ID
             componentIds.add(component.getId());
         }

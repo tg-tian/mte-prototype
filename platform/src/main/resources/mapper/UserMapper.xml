@@ -5,8 +5,16 @@
 
 <mapper namespace="demo.lowcode.platform.mapper.UserMapper">
 
+    <resultMap id="userResultMap" type="demo.lowcode.platform.entity.User">
+        <id column="user_id" property="user_id"/>
+        <result column="user_name" property="user_name"/>
+        <result column="password" property="password"/>
+        <result column="role_id" property="role_id"/>
+        <result column="user_info" property="user_info"/>
+    </resultMap>
+
     <!--获取用户信息-->
-    <select id="login" parameterType="demo.lowcode.platform.dto.UserLogin" resultType="demo.lowcode.platform.entity.User">
+    <select id="login" parameterType="demo.lowcode.platform.dto.UserLogin" resultMap="userResultMap">
         SELECT * FROM sys_user_info WHERE user_name=#{userLogin.username} and password=#{userLogin.password}
     </select>
 

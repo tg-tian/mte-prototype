@@ -1,6 +1,7 @@
 package demo.lowcode.platform.controller;
 
 import demo.lowcode.platform.business.SceneBusiness;
+import demo.lowcode.platform.business.UserResourceBusiness;
 import demo.lowcode.platform.dto.NewScene;
 import demo.lowcode.platform.dto.ScenePubInfo;
 import demo.lowcode.platform.entity.Scene;
@@ -27,6 +28,8 @@ public class SceneController {
 
     @Resource
     public SceneBusiness sceneBusiness;
+    @Resource
+    private UserResourceBusiness userResources;
     @PostMapping(value = "/scenes/device")
     public ResponseEntity<?> uploadDeviceRegister(@RequestBody Map<String, Object> requestBody, String scenarioCode,String deviceName) {
         //注册设备
@@ -69,9 +72,9 @@ public class SceneController {
      */
     @GetMapping(value = "/scenes")
     @ApiOperation(value = "获取场景列表",notes = "用于获取场景的列表")
-    public ResponseEntity<?> getSceneList(Long domainId){
+    public ResponseEntity<?> getSceneList(Long domainId, @RequestParam(required = false) String userId){
         List<Scene> sceneList = sceneBusiness.getSceneList(domainId);
-        return new ResponseEntity<>(sceneList,HttpStatus.OK);
+        return new ResponseEntity<>(userResources.filter(sceneList, userId, "SCENE", Scene::getSceneId),HttpStatus.OK);
     }
     
     /**
@@ -80,9 +83,9 @@ public class SceneController {
      */
     @GetMapping(value = "/all-scenes")
     @ApiOperation(value = "获取所有场景列表",notes = "用于获取所有场景的列表，不需要指定领域ID")
-    public ResponseEntity<?> getAllScenes(){
+    public ResponseEntity<?> getAllScenes(@RequestParam(required = false) String userId){
         List<Scene> allScenes = sceneBusiness.getAllScenes();
-        return new ResponseEntity<>(allScenes,HttpStatus.OK);
+        return new ResponseEntity<>(userResources.filter(allScenes, userId, "SCENE", Scene::getSceneId),HttpStatus.OK);
     }
 
     /**
@@ -92,7 +95,8 @@ public class SceneController {
      */
     @GetMapping(value = "/scenes/{id}")
     @ApiOperation(value = "通过对应Id获取场景",notes = "通过id获取场景信息")
-    public ResponseEntity<?> getSceneById(@PathVariable Long id){
+    public ResponseEntity<?> getSceneById(@PathVariable Long id, @RequestParam(required = false) String userId){
+        if (!userResources.visible(userId, "SCENE", id)) return new ResponseEntity<>(HttpStatus.NOT_FOUND);
         try{
             Scene scene = sceneBusiness.getSceneById(id);
             return new ResponseEntity<>(scene,HttpStatus.OK);
@@ -108,9 +112,9 @@ public class SceneController {
      */
     @PostMapping(value = "/scenes")
     @ApiOperation(value = "创建新场景",notes = "创建新场景")
-    public ResponseEntity<?> createScene(@RequestBody NewScene newScene) {
+    public ResponseEntity<?> createScene(@RequestBody NewScene newScene, @RequestParam(required = false) String userId) {
         try {
-            Scene scene = sceneBusiness.createScene(newScene);
+            Scene scene = userResources.create(userId, "SCENE", () -> sceneBusiness.createScene(newScene), Scene::getSceneId);
             return new ResponseEntity<>(scene ,HttpStatus.OK);
         }catch (RuntimeException e){
             e.printStackTrace();
@@ -144,7 +148,7 @@ public class SceneController {
     @ApiOperation(value = "删除场景信息",notes = "删除场景信息")
     public ResponseEntity<?> deleteScene(@PathVariable Long id){
         try {
-            sceneBusiness.deleteSceneByID(id);
+            userResources.delete("SCENE", id, () -> { sceneBusiness.deleteSceneByID(id); return true; });
             return new ResponseEntity<>("删除成功",HttpStatus.OK);
         }catch (RuntimeException e){
             return new ResponseEntity<>("删除失败",HttpStatus.CONFLICT);
@@ -164,10 +168,11 @@ public class SceneController {
 
     @GetMapping(value = "/scenes/download/{id}")
     @ApiOperation(value = "下载场景配置压缩包")
-    public ResponseEntity<?> downloadScene(@PathVariable Long id){
+    public ResponseEntity<?> downloadScene(@PathVariable Long id, @RequestParam(required = false) String userId){
+        if (!userResources.visible(userId, "SCENE", id)) return new ResponseEntity<>(HttpStatus.NOT_FOUND);
         try {
             Scene scene = sceneBusiness.getSceneById(id);
-            byte[] zipBytes = sceneBusiness.downloadScene(id);
+            byte[] zipBytes = sceneBusiness.downloadScene(id, userId);
             String fileName = (scene != null && scene.getSceneCode() != null && !scene.getSceneCode().isBlank())
                     ? scene.getSceneCode() + ".zip"
                     : "scene-export.zip";
@@ -182,9 +187,9 @@ public class SceneController {
 
     @PostMapping(value = "/scenes/import", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @ApiOperation(value = "导入场景配置JSON")
-    public ResponseEntity<?> importScene(@RequestParam("file") MultipartFile file) {
+    public ResponseEntity<?> importScene(@RequestParam("file") MultipartFile file, @RequestParam(required = false) String userId) {
         try {
-            Scene scene = sceneBusiness.importScene(file);
+            Scene scene = sceneBusiness.importScene(file, userId);
             return new ResponseEntity<>(scene, HttpStatus.OK);
         } catch (RuntimeException e) {
             return new ResponseEntity<>("导入失败：" + e.getMessage(), HttpStatus.CONFLICT);

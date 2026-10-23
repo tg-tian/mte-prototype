@@ -68,6 +68,8 @@ public class TemplateBusiness {
         if (externalTemplateId == null) {
             throw new RuntimeException("外部模板ID不能为空");
         }
+        Template existing = templateMapper.selectByTemplateId(externalTemplateId);
+        if (existing != null) return existing;
 
         // 调用外部 API 获取模板详情
         String url = EXTERNAL_API_BASE + "/templates/" + externalTemplateId;
@@ -97,12 +99,6 @@ public class TemplateBusiness {
 
         // 映射字段到本地 Template 实体
         Template template = mapExternalToTemplate(externalData);
-
-        // 按 template_id 查本地是否已存在
-        Template existing = templateMapper.selectByTemplateId(externalTemplateId);
-        if (existing != null) {
-            throw new RuntimeException("模板ID " + externalTemplateId + " 已存在，不可重复导入");
-        }
 
         // 新增
         templateMapper.insert(template);

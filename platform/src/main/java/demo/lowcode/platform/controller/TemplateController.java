@@ -1,6 +1,7 @@
 package demo.lowcode.platform.controller;
 
 import demo.lowcode.platform.business.TemplateBusiness;
+import demo.lowcode.platform.business.UserResourceBusiness;
 import demo.lowcode.platform.dto.TemplateBindInfo;
 import demo.lowcode.platform.dto.TemplateImportInfo;
 import demo.lowcode.platform.dto.TemplateUnbindInfo;
@@ -17,13 +18,15 @@ import java.util.List;
 public class TemplateController {
     @Resource
     TemplateBusiness templateBusiness;
+    @Resource
+    private UserResourceBusiness userResources;
 
     @GetMapping("/templates/domain")
     @ApiOperation(value = "获取领域已绑定的模板列表")
-    public ResponseEntity<?> getTemplates(@RequestParam String domainCode){
+    public ResponseEntity<?> getTemplates(@RequestParam String domainCode, @RequestParam(required = false) String userId){
         try {
             List<Template> templateList = templateBusiness.getTemplateList(domainCode);
-            return new ResponseEntity<>(templateList, HttpStatus.OK);
+            return new ResponseEntity<>(userResources.filter(templateList, userId, "TEMPLATE", Template::getId), HttpStatus.OK);
         }catch (RuntimeException e){
             return new ResponseEntity<>("未查询到模板列表",HttpStatus.NOT_FOUND);
         }
@@ -31,10 +34,10 @@ public class TemplateController {
 
     @GetMapping("/templates")
     @ApiOperation(value = "获取所有模板列表")
-    public ResponseEntity<?> getAllTemplates(){
+    public ResponseEntity<?> getAllTemplates(@RequestParam(required = false) String userId){
         try {
             List<Template> templateList = templateBusiness.getAllTemplates();
-            return new ResponseEntity<>(templateList, HttpStatus.OK);
+            return new ResponseEntity<>(userResources.filter(templateList, userId, "TEMPLATE", Template::getId), HttpStatus.OK);
         }catch (RuntimeException e){
             return new ResponseEntity<>("未查询到模板列表",HttpStatus.NOT_FOUND);
         }
@@ -64,9 +67,9 @@ public class TemplateController {
 
     @PostMapping("/templates/import")
     @ApiOperation(value = "从外部模板库导入模板")
-    public ResponseEntity<?> importTemplate(@RequestBody TemplateImportInfo importInfo){
+    public ResponseEntity<?> importTemplate(@RequestBody TemplateImportInfo importInfo, @RequestParam(required = false) String userId){
         try {
-            Template template = templateBusiness.importTemplate(importInfo.getTemplateId());
+            Template template = userResources.create(userId, "TEMPLATE", () -> templateBusiness.importTemplate(importInfo.getTemplateId()), Template::getId);
             return new ResponseEntity<>(template, HttpStatus.OK);
         }catch (RuntimeException e){
             return new ResponseEntity<>(e.getMessage(), HttpStatus.BAD_REQUEST);
@@ -75,9 +78,10 @@ public class TemplateController {
 
     @GetMapping("/templates/{templateId}")
     @ApiOperation(value = "获取单个模板")
-    public ResponseEntity<?> getTemplateById(@PathVariable Long templateId){
+    public ResponseEntity<?> getTemplateById(@PathVariable Long templateId, @RequestParam(required = false) String userId){
         try {
             Template template = templateBusiness.getTemplateByTemplateId(templateId);
+            if (!userResources.visible(userId, "TEMPLATE", template.getId())) return new ResponseEntity<>(HttpStatus.NOT_FOUND);
             return new ResponseEntity<>(template, HttpStatus.OK);
         }catch (RuntimeException e){
             return new ResponseEntity<>(e.getMessage(), HttpStatus.NOT_FOUND);
@@ -86,9 +90,9 @@ public class TemplateController {
 
     @PostMapping("/templates")
     @ApiOperation(value = "创建模板")
-    public ResponseEntity<?> createTemplate(@RequestBody Template template){
+    public ResponseEntity<?> createTemplate(@RequestBody Template template, @RequestParam(required = false) String userId){
         try {
-            Template created = templateBusiness.createTemplate(template);
+            Template created = userResources.create(userId, "TEMPLATE", () -> templateBusiness.createTemplate(template), Template::getId);
             return new ResponseEntity<>(created, HttpStatus.OK);
         }catch (RuntimeException e){
             return new ResponseEntity<>(e.getMessage(), HttpStatus.CONFLICT);
@@ -110,7 +114,8 @@ public class TemplateController {
     @ApiOperation(value = "删除模板")
     public ResponseEntity<?> deleteTemplate(@PathVariable Long templateId){
         try {
-            templateBusiness.deleteTemplateByTemplateId(templateId);
+            Template existing = templateBusiness.getTemplateByTemplateId(templateId);
+            userResources.delete("TEMPLATE", existing.getId(), () -> { templateBusiness.deleteTemplateByTemplateId(templateId); return true; });
             return new ResponseEntity<>("删除成功", HttpStatus.OK);
         }catch (RuntimeException e){
             return new ResponseEntity<>(e.getMessage(), HttpStatus.CONFLICT);

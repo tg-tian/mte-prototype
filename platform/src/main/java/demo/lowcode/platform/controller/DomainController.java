@@ -1,6 +1,7 @@
 package demo.lowcode.platform.controller;
 
 import demo.lowcode.platform.business.DomainBusiness;
+import demo.lowcode.platform.business.UserResourceBusiness;
 import demo.lowcode.platform.dto.*;
 import demo.lowcode.platform.entity.Domain;
 import io.swagger.annotations.Api;
@@ -21,6 +22,8 @@ import java.util.List;
 public class DomainController {
     @Resource
     DomainBusiness domainBusiness;
+    @Resource
+    private UserResourceBusiness userResources;
 
     // load领域json文件
     @GetMapping(value = "/load-domain-json")
@@ -56,21 +59,22 @@ public class DomainController {
     }
 
     @GetMapping(value = "/domains")
-    public ResponseEntity<?> getDomainList(){
+    public ResponseEntity<?> getDomainList(@RequestParam(required = false) String userId){
         List<Domain> response = domainBusiness.getDomainList();
-        return new ResponseEntity<>(response,HttpStatus.OK);
+        return new ResponseEntity<>(userResources.filter(response, userId, "DOMAIN", Domain::getDomainId),HttpStatus.OK);
     }
 
     @GetMapping(value = "/domains/{id}")
-    public ResponseEntity<?> getDomainListById(@PathVariable Long id){
+    public ResponseEntity<?> getDomainListById(@PathVariable Long id, @RequestParam(required = false) String userId){
+        if (!userResources.visible(userId, "DOMAIN", id)) return new ResponseEntity<>(HttpStatus.NOT_FOUND);
         Domain response = domainBusiness.getDomainByID(id);
         return new ResponseEntity<>(response,HttpStatus.OK);
     }
 
     @PostMapping(value = "/domains")
-    public ResponseEntity<?> createDomain(@RequestBody NewDomain newDomain){
+    public ResponseEntity<?> createDomain(@RequestBody NewDomain newDomain, @RequestParam(required = false) String userId){
         try {
-            Domain domain = domainBusiness.createDomain(newDomain);
+            Domain domain = userResources.create(userId, "DOMAIN", () -> domainBusiness.createDomain(newDomain), Domain::getDomainId);
             return new ResponseEntity<>(domain ,HttpStatus.OK);
         }catch (RuntimeException e){
             return new ResponseEntity<>("创建失败",HttpStatus.CONFLICT);
@@ -90,7 +94,7 @@ public class DomainController {
     @DeleteMapping(value = "/domains/{id}")
     public ResponseEntity<?> deleteDomain(@PathVariable Long id){
         try {
-            domainBusiness.deleteDomainByID(id);
+            userResources.delete("DOMAIN", id, () -> { domainBusiness.deleteDomainByID(id); return true; });
             return new ResponseEntity<>("删除成功",HttpStatus.OK);
         }catch (RuntimeException e){
             return new ResponseEntity<>("删除失败",HttpStatus.CONFLICT);
@@ -110,9 +114,10 @@ public class DomainController {
 
     @GetMapping(value = "/domains/download/{id}")
     @ApiOperation(value = "下载领域配置文件")
-    public ResponseEntity<?> downloadDomain(@PathVariable Long id){
+    public ResponseEntity<?> downloadDomain(@PathVariable Long id, @RequestParam(required = false) String userId){
+        if (!userResources.visible(userId, "DOMAIN", id)) return new ResponseEntity<>(HttpStatus.NOT_FOUND);
         try {
-            org.springframework.core.io.Resource domain = domainBusiness.downloadDomain(id);
+            org.springframework.core.io.Resource domain = domainBusiness.downloadDomain(id, userId);
             return ResponseEntity.ok()
                     .header(HttpHeaders.CONTENT_DISPOSITION,
                             "attachment; filename=\"" + domain.getFilename() + "\"")
@@ -136,9 +141,9 @@ public class DomainController {
 
     @GetMapping(value = "/domains/templates")
     @ApiOperation(value = "获取领域模版列表")
-    public ResponseEntity<?> getDomainTemplate(){
+    public ResponseEntity<?> getDomainTemplate(@RequestParam(required = false) String userId){
         try {
-            List<DomainTemInfo> domainTemInfoList = domainBusiness.getDomainTemplates();
+            List<DomainTemInfo> domainTemInfoList = domainBusiness.getDomainTemplates(userId);
             return new ResponseEntity<>(domainTemInfoList,HttpStatus.OK);
         }catch (RuntimeException e){
             return new ResponseEntity<>("领域模版获取失败",HttpStatus.CONFLICT);
@@ -158,9 +163,9 @@ public class DomainController {
 
     @PostMapping(value = "/domains/from-template")
     @ApiOperation(value = "从模板新增领域")
-    public ResponseEntity<?> createDomainFromTemplate(@RequestBody DomainTemInfo domainTemInfo ){
+    public ResponseEntity<?> createDomainFromTemplate(@RequestBody DomainTemInfo domainTemInfo, @RequestParam(required = false) String userId){
         try {
-            Domain domain = domainBusiness.createDomainFromTemplate(domainTemInfo);
+            Domain domain = domainBusiness.createDomainFromTemplate(domainTemInfo, userId);
             return new ResponseEntity<>(domain,HttpStatus.OK);
         }catch (RuntimeException e){
             return new ResponseEntity<>("新增失败："+e.getMessage(),HttpStatus.CONFLICT);

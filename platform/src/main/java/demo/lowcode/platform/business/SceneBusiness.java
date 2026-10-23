@@ -38,6 +38,8 @@ import java.util.zip.ZipOutputStream;
 
 @Service
 public class SceneBusiness {
+    @Autowired
+    private UserResourceBusiness userResources;
 
     private static final Pattern IMAGE_FILE_URL_PATTERN = Pattern.compile("^/file/image/(\\d+)$");
     private static final String PACKAGE_MANIFEST_FILE = "manifest.json";
@@ -402,6 +404,10 @@ public class SceneBusiness {
     }
 
     public byte[] downloadScene(Long id) {
+        return downloadScene(id, null);
+    }
+
+    public byte[] downloadScene(Long id, String userId) {
         Scene existScene = sceneMapper.selectBySceneIdValue(id);
         if (existScene == null) {
             throw new RuntimeException("场景不存在");
@@ -409,6 +415,10 @@ public class SceneBusiness {
 
         try {
             SceneTemInfo exportInfo = buildSceneExportInfo(existScene, existScene.getUrl());
+            if (userId != null) {
+                exportInfo.setUserId(userResources.normalizeUserId(userId));
+                domainBusiness.filterExportInfo(exportInfo.getDomainInfo(), userId);
+            }
             DomainPackageFiles packageFiles = buildScenePackageFiles(exportInfo);
             return buildScenePackageZip(existScene, exportInfo, packageFiles);
         } catch (Exception e) {
@@ -494,6 +504,7 @@ public class SceneBusiness {
         collectTemplateFileReferences(packageFiles, boundTemplates);
 
         DomainPackageManifest manifest = new DomainPackageManifest();
+        manifest.setUserId(exportInfo.getUserId());
         manifest.setVersion(1);
         manifest.setSceneCode(scene.getSceneCode());
         manifest.setExportedAt(OffsetDateTime.now().format(DateTimeFormatter.ISO_OFFSET_DATE_TIME));
@@ -700,6 +711,7 @@ public class SceneBusiness {
         if (sceneTemInfo == null || sceneTemInfo.getSceneData() == null || manifest == null) {
             return;
         }
+        if (sceneTemInfo.getUserId() == null) sceneTemInfo.setUserId(manifest.getUserId());
         String sceneCode = sceneTemInfo.getSceneData().getCode();
         if ((sceneCode == null || sceneCode.isBlank()) && manifest.getSceneCode() != null && !manifest.getSceneCode().isBlank()) {
             sceneTemInfo.getSceneData().setCode(manifest.getSceneCode());
@@ -928,6 +940,11 @@ public class SceneBusiness {
 
     @Transactional
     public Scene importScene(MultipartFile file) {
+        return importScene(file, null);
+    }
+
+    @Transactional
+    public Scene importScene(MultipartFile file, String userId) {
         if (file == null || file.isEmpty()) {
             throw new RuntimeException("导入文件不能为空");
         }
@@ -935,16 +952,25 @@ public class SceneBusiness {
             String originalFilename = file.getOriginalFilename();
             if (originalFilename != null && originalFilename.toLowerCase().endsWith(".zip")) {
                 ImportedScenePackage importedPackage = readScenePackage(file.getInputStream());
+                String effectiveUserId = userId != null ? userId : importedPackage.getSceneTemInfo().getUserId();
+                if (effectiveUserId != null) effectiveUserId = userResources.normalizeUserId(effectiveUserId);
                 Map<String, String> importedFileUrls = importPackageFiles(importedPackage.getFiles(), importedPackage.getBlobBytes());
                 applyImportedFileUrls(importedPackage.getSceneTemInfo(), importedFileUrls);
                 importPackageTemplates(importedPackage.getTemplates(), importedFileUrls);
-                return importScene(importedPackage.getSceneTemInfo());
+                Scene scene = importScene(importedPackage.getSceneTemInfo(), effectiveUserId);
+                if (effectiveUserId != null && importedPackage.getTemplates() != null) {
+                    for (TemplateExportInfo value : importedPackage.getTemplates()) {
+                        Template template = templateMapper.selectByTemplateId(value.getTemplate_id());
+                        if (template != null) userResources.bind(effectiveUserId, "TEMPLATE", template.getId());
+                    }
+                }
+                return scene;
             }
 
             ObjectMapper mapper = new ObjectMapper();
             mapper.findAndRegisterModules();
             SceneTemInfo sceneTemInfo = mapper.readValue(file.getInputStream(), SceneTemInfo.class);
-            return importScene(sceneTemInfo);
+            return importScene(sceneTemInfo, userId != null ? userId : sceneTemInfo.getUserId());
         } catch (IOException e) {
             throw new RuntimeException("场景配置解析失败: " + e.getMessage(), e);
         }
@@ -952,11 +978,17 @@ public class SceneBusiness {
 
     @Transactional
     public Scene importScene(SceneTemInfo sceneTemInfo) {
+        return importScene(sceneTemInfo, sceneTemInfo == null ? null : sceneTemInfo.getUserId());
+    }
+
+    @Transactional
+    public Scene importScene(SceneTemInfo sceneTemInfo, String userId) {
         if (sceneTemInfo == null || sceneTemInfo.getSceneData() == null) {
             throw new RuntimeException("场景配置不能为空");
         }
 
         NewScene sceneData = sceneTemInfo.getSceneData();
+        if (userId != null) userId = userResources.normalizeUserId(userId);
         if (sceneData.getCode() == null || sceneData.getCode().trim().isEmpty()) {
             throw new RuntimeException("场景编码不能为空");
         }
@@ -968,6 +1000,11 @@ public class SceneBusiness {
             for (NewArea rootArea : sceneTemInfo.getAreaTree()) {
                 importAreaTree(scene.getSceneId(), rootArea, -1L);
             }
+        }
+        if (userId != null) {
+            userResources.bind(userId, "SCENE", scene.getSceneId());
+            Domain domain = domainMapper.selectById(scene.getDomainId());
+            domainBusiness.bindUserResources(userId, domain, sceneTemInfo.getDomainInfo());
         }
         return scene;
     }

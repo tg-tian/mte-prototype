@@ -1,6 +1,7 @@
 package demo.lowcode.platform.controller;
 
 import demo.lowcode.platform.business.AreaBusiness;
+import demo.lowcode.platform.business.UserResourceBusiness;
 import demo.lowcode.platform.dto.NewArea;
 import demo.lowcode.platform.entity.Area;
 import io.swagger.annotations.Api;
@@ -18,11 +19,14 @@ import java.util.List;
 public class AreaController {
     @Resource
     private AreaBusiness areaBusiness;
+    @Resource
+    private UserResourceBusiness userResources;
 
 
     @GetMapping("/areas")
     @ApiOperation(value = "获取当前场景的区域列表")
-    public ResponseEntity<?> getAreas(@RequestParam Long sceneId) {
+    public ResponseEntity<?> getAreas(@RequestParam Long sceneId, @RequestParam(required = false) String userId) {
+        if (!userResources.visible(userId, "SCENE", sceneId)) return new ResponseEntity<>(List.of(), HttpStatus.OK);
         try {
             List<Area> areaList = areaBusiness.getAreaListByScene(sceneId);
             return new ResponseEntity<>(areaList, HttpStatus.OK);
@@ -78,7 +82,9 @@ public class AreaController {
 
     @GetMapping("/areas/buildAreaTree/{id}")
     @ApiOperation(value = "构建区域树")
-    public ResponseEntity<?> buildAreaTree(@PathVariable("id") Long sceneId, @RequestParam Long areaId) {
+    public ResponseEntity<?> buildAreaTree(@PathVariable("id") Long sceneId, @RequestParam Long areaId,
+            @RequestParam(required = false) String userId) {
+        if (!userResources.visible(userId, "SCENE", sceneId)) return new ResponseEntity<>(HttpStatus.NOT_FOUND);
         try {
             NewArea area = areaBusiness.buildAreaTree(sceneId,areaId);
             return new ResponseEntity<>(area,HttpStatus.OK);

@@ -25,18 +25,89 @@ import demo.lowcode.platform.mapper.TemplateMapper;
 import demo.lowcode.platform.service.FileService;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.test.util.ReflectionTestUtils;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+import java.util.zip.ZipOutputStream;
 
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class SceneBusinessImportTest {
+
+    @Test
+    void importingTheSameSceneForTwoUsersAddsRelationsWithoutCreatingAnotherScene() {
+        ImportContext ctx = existingSceneContext();
+        SceneTemInfo info = sceneInfo(sceneData(100L, "code", 7L), List.of());
+        info.setUserId("user1");
+        ctx.business.importScene(info);
+        ctx.business.importScene(info, "user2");
+        verify(ctx.userResources).bind("user1", "SCENE", 100L);
+        verify(ctx.userResources).bind("user2", "SCENE", 100L);
+        verify(ctx.sceneMapper, never()).insert(any(Scene.class));
+    }
+
+    @Test
+    void packageUsesManifestUserAndExplicitImportUserOverridesIt() throws Exception {
+        ImportContext ctx = existingSceneContext();
+        byte[] sceneJson = new ObjectMapper().writeValueAsBytes(sceneInfo(sceneData(100L, "code", 7L), List.of()));
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        try (ZipOutputStream zip = new ZipOutputStream(output)) {
+            zip.putNextEntry(new ZipEntry("manifest.json"));
+            zip.write("{\"version\":1,\"userId\":\"user1\"}".getBytes(StandardCharsets.UTF_8));
+            zip.closeEntry();
+            zip.putNextEntry(new ZipEntry("scene.json"));
+            zip.write(sceneJson);
+            zip.closeEntry();
+        }
+        MockMultipartFile file = new MockMultipartFile("file", "scene.zip", "application/zip", output.toByteArray());
+        ctx.business.importScene(file);
+        ctx.business.importScene(file, "user2");
+        verify(ctx.userResources).bind("user1", "SCENE", 100L);
+        verify(ctx.userResources).bind("user2", "SCENE", 100L);
+    }
+
+    @Test
+    void exportCarriesUserIdInBothManifestAndSceneJson() throws Exception {
+        ImportContext ctx = new ImportContext();
+        when(ctx.sceneMapper.selectBySceneIdValue(100L)).thenReturn(scene(100L, "code"));
+        byte[] exported = ctx.business.downloadScene(100L, "user1");
+        int checked = 0;
+        try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(exported))) {
+            ZipEntry entry;
+            while ((entry = zip.getNextEntry()) != null) {
+                if (entry.getName().equals("manifest.json") || entry.getName().equals("scene.json")) {
+                    assertEquals("user1", new ObjectMapper().readTree(zip.readAllBytes()).path("userId").asText());
+                    checked++;
+                }
+            }
+        }
+        assertEquals(2, checked);
+    }
+
+    private static ImportContext existingSceneContext() {
+        ImportContext ctx = new ImportContext();
+        Domain domain = domain(7L, "domain-code");
+        Scene scene = scene(100L, "code");
+        when(ctx.domainMapper.selectById(7L)).thenReturn(domain);
+        when(ctx.sceneMapper.selectBySceneIdValue(100L)).thenReturn(scene);
+        when(ctx.sceneMapper.selectBySceneCode("code")).thenReturn(scene);
+        return ctx;
+    }
 
     @Test
     void importSceneUpdatesExistingSceneAndAreaByLogicId() {
@@ -169,6 +240,7 @@ class SceneBusinessImportTest {
         final DomainDeviceModelMapper domainDeviceModelMapper = mock(DomainDeviceModelMapper.class);
         final StoredFileMapper storedFileMapper = mock(StoredFileMapper.class);
         final FileService fileService = mock(FileService.class);
+        final UserResourceBusiness userResources = mock(UserResourceBusiness.class);
         final ArgumentCaptor<Long> sceneIdCaptor = ArgumentCaptor.forClass(Long.class);
         final ArgumentCaptor<Long> areaIdCaptor = ArgumentCaptor.forClass(Long.class);
         final SceneBusiness business = new SceneBusiness(
@@ -186,5 +258,10 @@ class SceneBusinessImportTest {
                 storedFileMapper,
                 fileService
         );
+
+        ImportContext() {
+            ReflectionTestUtils.setField(business, "userResources", userResources);
+            when(userResources.normalizeUserId(anyString())).thenAnswer(invocation -> invocation.getArgument(0));
+        }
     }
 }

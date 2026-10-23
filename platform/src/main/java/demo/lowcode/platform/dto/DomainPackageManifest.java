@@ -4,6 +4,7 @@ import lombok.Data;
 
 @Data
 public class DomainPackageManifest {
+    private String userId;
     private Integer version;
     private String sceneCode;
     private String exportedAt;

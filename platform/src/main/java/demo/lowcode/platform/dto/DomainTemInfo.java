@@ -11,6 +11,7 @@ import java.util.List;
 @Component
 @JsonIgnoreProperties(ignoreUnknown = true)
 public class DomainTemInfo {
+    private String userId;
     private NewDomain domainData;
     private List<NewTemplate> templates;
     private List<DeviceModel> deviceTypes;

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="demo.lowcode.platform.mapper.UserResourceMapper">
+    <select id="resourceExists" resultType="boolean">
+        SELECT EXISTS (
+            <choose>
+                <when test="resourceType == 'SCENE'">SELECT 1 FROM scene WHERE scene_id = #{resourceId}</when>
+                <when test="resourceType == 'DOMAIN'">SELECT 1 FROM domain WHERE domain_id = #{resourceId}</when>
+                <when test="resourceType == 'DEVICE_MODEL'">SELECT 1 FROM device_model WHERE id = #{resourceId}</when>
+                <when test="resourceType == 'TEMPLATE'">SELECT 1 FROM template WHERE id = #{resourceId}</when>
+                <when test="resourceType == 'COMPONENT'">SELECT 1 FROM component WHERE component_id = #{resourceId}</when>
+                <when test="resourceType == 'DEVICE'">SELECT 1 FROM device WHERE id = #{resourceId}</when>
+                <otherwise>SELECT 1 WHERE 1 = 0</otherwise>
+            </choose>
+        )
+    </select>
+</mapper>
