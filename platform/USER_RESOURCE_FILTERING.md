@@ -2,7 +2,7 @@
 
 ## 范围
 
-只修改元建模后端 `platform`。新增 `user_resource_rel(user_id, resource_type, resource_id)`，没有 permission 字段，没有新增登录、token 校验或鉴权。用户 ID 由调用方传入，不要求用户存在于本地用户表。
+元建模后端通过 `user_resource_rel(user_id, resource_type, resource_id)` 记录资源关联。普通业务接口继续接收调用方传入的用户 ID。权限管理接口单独校验 iGIX 登录会话。
 
 现有数据库 `sys_user_info.user_id` 和 `role_id` 为字符串，用户实体同步采用 String，并显式配置登录查询的字段映射，兼容 `admin` 等非数字用户 ID。没有改变既有登录接口或增加认证流程。
 
@@ -12,9 +12,10 @@
 
 ## 部署
 
-1. 在元建模后端使用的数据库执行 `sql/v5_user_resource_rel.sql`。
-2. 编译、部署本次后端代码。
-3. 前端在需要区分用户的接口上添加 `userId` 查询参数。
+1. 在元建模后端使用的数据库执行 `sql/v5_user_resource_rel.sql` 和 `sql/v7_user_device_scope.sql`。
+2. 元建模后端配置 `permissions.runtime-url` 指向 iGIX 开发环境，`permissions.device-url` 指向设备接入平台。使用服务可访问的根地址，末尾不加斜杠。容器内的回环地址指向容器自身。
+3. 设备接入平台配置 `PERMISSIONS_SCOPE_URL` 指向元建模后端的 `/internal/device-scope`。两端分别在 `permissions.service-key` 和 `PERMISSIONS_SERVICE_KEY` 配置相同的随机密钥。通过部署环境注入，避免将密钥放入前端或提交到版本库。若设备服务的两个变量都未配置，将兼容旧版，仅按模型过滤。
+4. 部署元建模后端、设备接入平台和 Workbench。Workbench 的同源代理将 `/solo-mte-8080/` 转发到元建模后端根路径，保留原始 Host 和会话 Cookie。验证普通用户无法访问权限管理接口，并验证设备列表与管理页计数一致。
 
 建表脚本可以重复执行，不会清空业务数据，也不会自动给历史数据分配用户。历史数据可以通过关联接口补充关系。
 
@@ -31,7 +32,21 @@
 
 三字段联合主键保证重复关联不产生重复记录。多个用户可以关联同一条业务数据。
 
+## Workbench 权限管理
+
+使用 iGIX 的 `admin` 登录后，进入“定制平台 → 权限管理 → 用户权限”。通过账号或姓名检索用户，选择后按真实用户 ID 编辑。每次最多返回 50 条查询结果，另含符合条件的管理员账号。领域、场景和设备模型独立选择，保存时不会删除其他类型的关联。
+
+物理设备采用接入平台的字符串 `deviceId`。默认按模型自动可见，包含后续新接入的设备。切换为“仅显示指定设备”后，实际范围为已选模型对应的已接入设备与指定 ID 的交集。清空选择并保存可隐藏全部已接入设备。发现列表仍可显示未授权设备的基本信息。HTTP 请求使用最新范围，现有 WebSocket 连接每 30 秒刷新一次。
+
+`user_device_scope` 中没有用户记录时按模型自动可见。有记录时，`device_ids` 为 JSON 数组，空数组代表不显示任何设备。切回自动模式会删除对应的范围记录。
+
 ## 关联接口
+
+以下所有 `/user-resources` 接口均须携带 iGIX 会话 Cookie `caf_web_session`。服务端向 iGIX 核实当前会话的 `userInfo.userId` 为 `admin`。请求中的 `userId` 仅指定被管理的账号。
+
+- `GET /user-resources/users?keyword=...` 按账号或姓名搜索。
+- `GET /user-resources/permissions?userId=...` 返回当前选择和已接入设备目录。
+- `PUT /user-resources/permissions?userId=...` 在请求体传入原始选择 `before` 和新选择 `selection`。两者均包含 `domains`、`scenes`、`models`、`inherit` 和 `devices`。并发修改返回 409，重新加载后再编辑。
 
 查询某用户的全部直接关联：
 
